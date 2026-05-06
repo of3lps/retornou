@@ -18,7 +18,7 @@ export default function Pdv() {
   const [storeId, setStoreId] = useState<string>("")
   const [storeName, setStoreName] = useState("Carregando loja...")
   const [cashbackPercent, setCashbackPercent] = useState<number>(10)
-  const [customMessage, setCustomMessage] = useState("") // NOVA: Guarda o modelo da mensagem
+  const [customMessage, setCustomMessage] = useState("") 
   const [userId, setUserId] = useState<string>("")
   const [isLoading, setIsLoading] = useState(false)
   
@@ -61,7 +61,7 @@ export default function Pdv() {
         
         if (ruleData) {
           setCashbackPercent(Number(ruleData.percentage))
-          setCustomMessage(ruleData.receipt_message || "") // Carrega o modelo de mensagem
+          setCustomMessage(ruleData.receipt_message || "")
         }
       }
     }
@@ -148,17 +148,16 @@ export default function Pdv() {
     setIsLoading(false)
   }
 
-  // NOVA LÓGICA DE ENVIO PERSONALIZADA
   const handleSendWhatsApp = () => {
     if (!lastTransaction) return
     const cleanPhone = phone.replace(/\D/g, "")
     
-    // Se não houver mensagem definida, usa um fallback
-    let msg = customMessage || "Olá {cliente}! Ganhaste {valor} de cashback na {loja}. Teu saldo total é {saldo}. Até breve!"
+    let msg = customMessage || "Olá {cliente}! Você ganhou {valor} de cashback na {loja}. Seu saldo é {saldo}."
 
-    // Substituição das Tags
+    // Garante que o texto saia limpo e processa as tags
     msg = msg
-      .replace(/{cliente}/g, name.split(' ')[0]) // Primeiro nome para ser mais pessoal
+      .replace(/\\n/g, '\n') 
+      .replace(/{cliente}/g, name.split(' ')[0]) 
       .replace(/{valor}/g, formatCurrency(lastTransaction.value))
       .replace(/{saldo}/g, formatCurrency(lastTransaction.total))
       .replace(/{loja}/g, storeName)
@@ -168,6 +167,11 @@ export default function Pdv() {
 
   const handleReset = () => {
     setStep('search'); setActionType('none'); setCpf(""); setName(""); setPhone(""); setInputValue(""); setLastTransaction(null)
+  }
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut()
+    navigate("/login")
   }
 
   return (
@@ -193,7 +197,7 @@ export default function Pdv() {
           <Card className="w-full max-w-lg shadow-md">
             <CardHeader className="text-center pb-4">
               <CardTitle className="text-2xl font-bold text-zinc-800">Identificar Cliente</CardTitle>
-              <CardDescription>Digita o CPF para iniciar.</CardDescription>
+              <CardDescription>Digite o CPF para iniciar o atendimento.</CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={handleSearchCpf} className="flex gap-3">
@@ -216,8 +220,8 @@ export default function Pdv() {
               <form onSubmit={handleRegisterCustomer} className="space-y-4">
                 <div><Label>CPF</Label><Input value={cpf} disabled className="bg-zinc-100" /></div>
                 <div><Label>Nome Completo</Label><Input value={name} onChange={(e) => setName(e.target.value)} required autoFocus /></div>
-                <div><Label>WhatsApp</Label><Input value={phone} onChange={handlePhoneChange} maxLength={15} required /></div>
-                <Button type="submit" className="w-full bg-emerald-600 py-6 text-lg" disabled={isLoading}>Cadastrar</Button>
+                <div><Label>WhatsApp</Label><Input placeholder="(00) 00000-0000" value={phone} onChange={handlePhoneChange} maxLength={15} required /></div>
+                <Button type="submit" className="w-full bg-emerald-600 py-6 text-lg" disabled={isLoading}>Cadastrar e Continuar</Button>
               </form>
             </CardContent>
           </Card>
@@ -247,10 +251,20 @@ export default function Pdv() {
                 </div>
               ) : (
                 <form onSubmit={handleTransaction} className="space-y-4">
-                  <Label className="text-lg">{actionType === 'earn' ? "Valor da Compra" : "Valor do Resgate"}</Label>
-                  <Input type="number" step="0.01" className="text-3xl h-16 font-bold" value={inputValue} onChange={(e) => setInputValue(e.target.value)} required autoFocus />
+                  <div>
+                    <Label className="text-lg">{actionType === 'earn' ? "Valor da Compra" : "Valor do Resgate"}</Label>
+                    <Input type="number" step="0.01" className="text-3xl h-16 font-bold" value={inputValue} onChange={(e) => setInputValue(e.target.value)} required autoFocus />
+                    
+                    {/* PRÉVIA DO CASHBACK */}
+                    {actionType === 'earn' && inputValue && (
+                      <p className="text-emerald-600 mt-2 font-medium">
+                        Ganho previsto: {formatCurrency(Number(inputValue) * (cashbackPercent/100))}
+                      </p>
+                    )}
+                  </div>
+
                   <div className="flex gap-2 pt-2">
-                    <Button type="button" variant="ghost" className="flex-1 py-6" onClick={() => setActionType('none')}>Voltar</Button>
+                    <Button type="button" variant="ghost" className="flex-1 py-6" onClick={() => {setActionType('none'); setInputValue("")}}>Voltar</Button>
                     <Button type="submit" className="flex-[2] py-6 text-lg bg-zinc-900 text-white" disabled={isLoading}>Confirmar</Button>
                   </div>
                 </form>
@@ -265,7 +279,7 @@ export default function Pdv() {
               <CheckCircle2 size={60} className="text-emerald-500 mx-auto" />
               <h2 className="text-3xl font-black text-zinc-900">Sucesso!</h2>
               <div className="bg-zinc-50 rounded-lg p-4 flex justify-between items-center border border-zinc-100">
-                <span className="text-zinc-500">Valor Atualizado:</span>
+                <span className="text-zinc-500">Valor da Operação:</span>
                 <span className="text-xl font-bold">{formatCurrency(lastTransaction?.value || 0)}</span>
               </div>
               <Button className="w-full bg-[#25D366] hover:bg-[#128C7E] text-white py-7 text-lg shadow-lg" onClick={handleSendWhatsApp}>
@@ -278,8 +292,4 @@ export default function Pdv() {
       </main>
     </div>
   )
-}
-
-function handleLogout() {
-  supabase.auth.signOut().then(() => window.location.href = "/login")
 }
