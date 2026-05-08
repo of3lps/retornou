@@ -30,6 +30,7 @@ export default function Pdv() {
   const [cpf, setCpf] = useState("")
   const [name, setName] = useState("")
   const [phone, setPhone] = useState("")
+  const [birthDate, setBirthDate] = useState("") // <-- NOVO ESTADO AQUI
   const [balance, setBalance] = useState<number>(0)
   
   // --- ESTADOS DE OPERAÇÃO ---
@@ -106,7 +107,16 @@ export default function Pdv() {
   const handleRegisterCustomer = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsLoading(true)
-    const { data: newCustomer, error } = await supabase.from('customers').insert({ store_id: storeId, cpf, name, phone }).select().single()
+    
+    // <-- INSERINDO A DATA NO BANCO
+    const { data: newCustomer, error } = await supabase.from('customers').insert({ 
+      store_id: storeId, 
+      cpf, 
+      name, 
+      phone,
+      birth_date: birthDate || null 
+    }).select().single()
+    
     if (!error && newCustomer) {
       setCustomerId(newCustomer.id); setBalance(0); setStep('action')
     } else { alert("Erro: " + error?.message) }
@@ -154,7 +164,6 @@ export default function Pdv() {
     
     let msg = customMessage || "Olá {cliente}! Você ganhou {valor} de cashback na {loja}. Seu saldo é {saldo}."
 
-    // Garante que o texto saia limpo e processa as tags
     msg = msg
       .replace(/\\n/g, '\n') 
       .replace(/{cliente}/g, name.split(' ')[0]) 
@@ -166,7 +175,8 @@ export default function Pdv() {
   }
 
   const handleReset = () => {
-    setStep('search'); setActionType('none'); setCpf(""); setName(""); setPhone(""); setInputValue(""); setLastTransaction(null)
+    // <-- LIMPANDO A DATA AO RESETAR
+    setStep('search'); setActionType('none'); setCpf(""); setName(""); setPhone(""); setBirthDate(""); setInputValue(""); setLastTransaction(null)
   }
 
   const handleLogout = async () => {
@@ -220,8 +230,20 @@ export default function Pdv() {
               <form onSubmit={handleRegisterCustomer} className="space-y-4">
                 <div><Label>CPF</Label><Input value={cpf} disabled className="bg-zinc-100" /></div>
                 <div><Label>Nome Completo</Label><Input value={name} onChange={(e) => setName(e.target.value)} required autoFocus /></div>
-                <div><Label>WhatsApp</Label><Input placeholder="(00) 00000-0000" value={phone} onChange={handlePhoneChange} maxLength={15} required /></div>
-                <Button type="submit" className="w-full bg-emerald-600 py-6 text-lg" disabled={isLoading}>Cadastrar e Continuar</Button>
+                
+                {/* <-- CAMPO DE DATA ADICIONADO AQUI --> */}
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <Label>WhatsApp</Label>
+                    <Input placeholder="(00) 00000-0000" value={phone} onChange={handlePhoneChange} maxLength={15} required />
+                  </div>
+                  <div>
+                    <Label>Nascimento <span className="text-zinc-400 font-normal">(Opcional)</span></Label>
+                    <Input type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} />
+                  </div>
+                </div>
+
+                <Button type="submit" className="w-full bg-emerald-600 py-6 text-lg mt-2" disabled={isLoading}>Cadastrar e Continuar</Button>
               </form>
             </CardContent>
           </Card>
@@ -255,7 +277,6 @@ export default function Pdv() {
                     <Label className="text-lg">{actionType === 'earn' ? "Valor da Compra" : "Valor do Resgate"}</Label>
                     <Input type="number" step="0.01" className="text-3xl h-16 font-bold" value={inputValue} onChange={(e) => setInputValue(e.target.value)} required autoFocus />
                     
-                    {/* PRÉVIA DO CASHBACK */}
                     {actionType === 'earn' && inputValue && (
                       <p className="text-emerald-600 mt-2 font-medium">
                         Ganho previsto: {formatCurrency(Number(inputValue) * (cashbackPercent/100))}
