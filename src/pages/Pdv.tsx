@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useNavigate, useSearchParams } from "react-router-dom"
 import { supabase } from "../lib/supabase"
 import { Button } from "../components/ui/button"
 import { Input } from "../components/ui/input"
@@ -8,11 +8,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../co
 import { 
   LogOut, Search, Store, ArrowLeft, 
   Loader2, CheckCircle2, ArrowUpRight, 
-  ArrowDownRight, Share2, LayoutDashboard 
+  ArrowDownRight, Share2, LayoutDashboard,
+  Calculator
 } from "lucide-react"
 
 export default function Pdv() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   
   // --- ESTADOS DO SISTEMA ---
   const [storeId, setStoreId] = useState<string>("")
@@ -23,19 +25,28 @@ export default function Pdv() {
   const [isLoading, setIsLoading] = useState(false)
   
   const [step, setStep] = useState<'search' | 'register' | 'action' | 'success'>('search')
-  const [actionType, setActionType] = useState<'none' | 'earn' | 'redeem'>('none')
+  // Adicionado o 'hybrid' para a Compra com Cashback
+  const [actionType, setActionType] = useState<'none' | 'earn' | 'redeem' | 'hybrid'>('none')
   
   // --- ESTADOS DO CLIENTE ---
   const [customerId, setCustomerId] = useState("")
   const [cpf, setCpf] = useState("")
   const [name, setName] = useState("")
   const [phone, setPhone] = useState("")
-  const [birthDate, setBirthDate] = useState("") // <-- NOVO ESTADO AQUI
+  const [birthDate, setBirthDate] = useState("")
   const [balance, setBalance] = useState<number>(0)
   
   // --- ESTADOS DE OPERAÇÃO ---
   const [inputValue, setInputValue] = useState<string>("")
-  const [lastTransaction, setLastTransaction] = useState<{type: 'earn' | 'redeem', value: number, total: number} | null>(null)
+  const [redeemValue, setRedeemValue] = useState<string>("") // Novo estado para o valor do cashback utilizado
+  
+  // Atualizado para suportar os detalhes da transação híbrida
+  const [lastTransaction, setLastTransaction] = useState<{
+    type: 'earn' | 'redeem' | 'hybrid', 
+    value: number, 
+    total: number,
+    hybridDetails?: { used: number, earned: number, finalPaid: number }
+  } | null>(null)
 
   useEffect(() => {
     async function loadStoreData() {
@@ -64,10 +75,41 @@ export default function Pdv() {
           setCashbackPercent(Number(ruleData.percentage))
           setCustomMessage(ruleData.receipt_message || "")
         }
+
+        const urlCustomerId = searchParams.get('customerId')
+        if (urlCustomerId) {
+          setIsLoading(true)
+          const { data: customer } = await supabase
+            .from('customers')
+            .select('*')
+            .eq('id', urlCustomerId)
+            .eq('store_id', userData.store_id)
+            .single()
+
+          if (customer) {
+            setCustomerId(customer.id)
+            setCpf(customer.cpf)
+            setName(customer.name)
+            setPhone(customer.phone || "")
+            setBirthDate(customer.birth_date || "")
+            
+            const { data: ledgerData } = await supabase
+              .from('ledger')
+              .select('amount')
+              .eq('customer_id', customer.id)
+            
+            const total = ledgerData ? ledgerData.reduce((acc, curr) => acc + Number(curr.amount), 0) : 0
+            setBalance(total)
+            setStep('action')
+            navigate('/pdv', { replace: true })
+          }
+          setIsLoading(false)
+        }
       }
     }
     loadStoreData()
-  }, [navigate])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const formatCurrency = (val: number) => {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val)
@@ -97,7 +139,7 @@ export default function Pdv() {
     setIsLoading(true)
     const { data: customer } = await supabase.from('customers').select('*').eq('store_id', storeId).eq('cpf', cpf).maybeSingle()
     if (customer) {
-      setCustomerId(customer.id); setName(customer.name); setPhone(customer.phone || "")
+      setCustomerId(customer.id); setName(customer.name); setPhone(customer.phone || ""); setBirthDate(customer.birth_date || "")
       await loadCustomerBalance(customer.id)
       setStep('action')
     } else { setStep('register') }
@@ -108,7 +150,6 @@ export default function Pdv() {
     e.preventDefault()
     setIsLoading(true)
     
-    // <-- INSERINDO A DATA NO BANCO
     const { data: newCustomer, error } = await supabase.from('customers').insert({ 
       store_id: storeId, 
       cpf, 
@@ -129,6 +170,54 @@ export default function Pdv() {
     if (amountNum <= 0) return
     setIsLoading(true)
 
+    // --- LÓGICA HÍBRIDA (COMPRA COM CASHBACK) ---
+    if (actionType === 'hybrid') {
+      const usedCashback = Number(redeemValue)
+      
+      if (usedCashback < 0 || usedCashback > balance) {
+        alert("Valor de cashback inválido ou insuficiente.")
+        setIsLoading(false)
+        return
+      }
+      if (usedCashback > amountNum) {
+        alert("O cashback utilizado não pode ser maior que o valor da compra.")
+        setIsLoading(false)
+        return
+      }
+
+      const finalPaid = amountNum - usedCashback
+      const earnedCashback = finalPaid * (cashbackPercent / 100)
+
+      // 1. Inserir a Retirada (Resgate)
+      if (usedCashback > 0) {
+        await supabase.from('ledger').insert({
+          store_id: storeId, customer_id: customerId, user_id: userId,
+          amount: -usedCashback, transaction_type: 'REDEEMED'
+        })
+      }
+
+      // 2. Inserir o Ganho sobre o valor restante
+      if (finalPaid > 0) {
+        await supabase.from('ledger').insert({
+          store_id: storeId, customer_id: customerId, user_id: userId,
+          amount: earnedCashback, transaction_type: 'EARNED', purchase_amount: finalPaid
+        })
+      }
+
+      const newTotal = balance - usedCashback + earnedCashback
+      setLastTransaction({ 
+        type: 'hybrid', 
+        value: earnedCashback, 
+        total: newTotal,
+        hybridDetails: { used: usedCashback, finalPaid: finalPaid, earned: earnedCashback }
+      })
+      setBalance(newTotal)
+      setStep('success')
+      setIsLoading(false)
+      return
+    }
+
+    // --- LÓGICA TRADICIONAL (SÓ COMPRA OU SÓ RESGATE) ---
     let success = false
     let finalValue = 0
 
@@ -139,7 +228,7 @@ export default function Pdv() {
         amount: finalValue, transaction_type: 'EARNED', purchase_amount: amountNum
       })
       if (!error) success = true
-    } else {
+    } else if (actionType === 'redeem') {
       if (amountNum > balance) { alert("Saldo insuficiente."); setIsLoading(false); return }
       finalValue = amountNum
       const { error } = await supabase.from('ledger').insert({
@@ -164,10 +253,15 @@ export default function Pdv() {
     
     let msg = customMessage || "Olá {cliente}! Você ganhou {valor} de cashback na {loja}. Seu saldo é {saldo}."
 
+    // Se for híbrido, informamos o valor novo ganho, para não confundir o cliente
+    const valorMsg = lastTransaction.type === 'hybrid' && lastTransaction.hybridDetails 
+      ? lastTransaction.hybridDetails.earned 
+      : lastTransaction.value
+
     msg = msg
       .replace(/\\n/g, '\n') 
       .replace(/{cliente}/g, name.split(' ')[0]) 
-      .replace(/{valor}/g, formatCurrency(lastTransaction.value))
+      .replace(/{valor}/g, formatCurrency(valorMsg))
       .replace(/{saldo}/g, formatCurrency(lastTransaction.total))
       .replace(/{loja}/g, storeName)
 
@@ -175,8 +269,7 @@ export default function Pdv() {
   }
 
   const handleReset = () => {
-    // <-- LIMPANDO A DATA AO RESETAR
-    setStep('search'); setActionType('none'); setCpf(""); setName(""); setPhone(""); setBirthDate(""); setInputValue(""); setLastTransaction(null)
+    setStep('search'); setActionType('none'); setCpf(""); setName(""); setPhone(""); setBirthDate(""); setInputValue(""); setRedeemValue(""); setLastTransaction(null)
   }
 
   const handleLogout = async () => {
@@ -231,7 +324,6 @@ export default function Pdv() {
                 <div><Label>CPF</Label><Input value={cpf} disabled className="bg-zinc-100" /></div>
                 <div><Label>Nome Completo</Label><Input value={name} onChange={(e) => setName(e.target.value)} required autoFocus /></div>
                 
-                {/* <-- CAMPO DE DATA ADICIONADO AQUI --> */}
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <Label>WhatsApp</Label>
@@ -264,28 +356,72 @@ export default function Pdv() {
 
               {actionType === 'none' ? (
                 <div className="grid grid-cols-1 gap-3">
-                  <Button className="h-20 text-lg bg-emerald-600" onClick={() => setActionType('earn')}>
-                    <ArrowUpRight className="mr-2" /> Lançar Compra (+{cashbackPercent}%)
+                  <Button className="h-16 text-lg bg-emerald-600" onClick={() => setActionType('earn')}>
+                    <ArrowUpRight className="mr-2" /> Lançar Compra Nova
                   </Button>
-                  <Button variant="outline" className="h-20 text-lg border-amber-500 text-amber-700" onClick={() => setActionType('redeem')} disabled={balance <= 0}>
-                    <ArrowDownRight className="mr-2" /> Resgatar Saldo
+                  <Button 
+                    variant="outline" 
+                    className="h-16 text-lg border-emerald-600 text-emerald-700 hover:bg-emerald-50" 
+                    onClick={() => { setActionType('hybrid'); setRedeemValue(balance.toString()); }} 
+                    disabled={balance <= 0}
+                  >
+                    <Calculator className="mr-2" /> Compra com Cashback
+                  </Button>
+                  <Button variant="outline" className="h-16 text-lg border-amber-500 text-amber-700" onClick={() => setActionType('redeem')} disabled={balance <= 0}>
+                    <ArrowDownRight className="mr-2" /> Resgatar Saldo (Apenas Retirada)
                   </Button>
                 </div>
               ) : (
                 <form onSubmit={handleTransaction} className="space-y-4">
-                  <div>
-                    <Label className="text-lg">{actionType === 'earn' ? "Valor da Compra" : "Valor do Resgate"}</Label>
-                    <Input type="number" step="0.01" className="text-3xl h-16 font-bold" value={inputValue} onChange={(e) => setInputValue(e.target.value)} required autoFocus />
-                    
-                    {actionType === 'earn' && inputValue && (
-                      <p className="text-emerald-600 mt-2 font-medium">
-                        Ganho previsto: {formatCurrency(Number(inputValue) * (cashbackPercent/100))}
-                      </p>
-                    )}
-                  </div>
+                  
+                  {/* FORMULÁRIO TRADICIONAL (SÓ EARN OU SÓ REDEEM) */}
+                  {actionType !== 'hybrid' && (
+                    <div>
+                      <Label className="text-lg">{actionType === 'earn' ? "Valor da Compra (R$)" : "Valor do Resgate (R$)"}</Label>
+                      <Input type="number" step="0.01" className="text-3xl h-16 font-bold" value={inputValue} onChange={(e) => setInputValue(e.target.value)} required autoFocus />
+                      
+                      {actionType === 'earn' && inputValue && (
+                        <p className="text-emerald-600 mt-2 font-medium">
+                          Ganho previsto: {formatCurrency(Number(inputValue) * (cashbackPercent/100))}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* FORMULÁRIO HÍBRIDO (COMPRA + CASHBACK) */}
+                  {actionType === 'hybrid' && (
+                    <div className="space-y-4">
+                      <div>
+                        <Label className="text-lg">Valor Total da Compra (R$)</Label>
+                        <Input type="number" step="0.01" className="text-3xl h-14 font-bold" value={inputValue} onChange={(e) => setInputValue(e.target.value)} required autoFocus />
+                      </div>
+                      <div>
+                        <Label className="text-lg text-amber-600">Cashback a Utilizar (Máx: {formatCurrency(balance)})</Label>
+                        <Input type="number" step="0.01" className="text-2xl h-12 font-bold border-amber-300" value={redeemValue} onChange={(e) => setRedeemValue(e.target.value)} max={balance} required />
+                      </div>
+
+                      {/* Resumo Dinâmico da Matemática */}
+                      {inputValue && (
+                        <div className="bg-emerald-50 p-4 rounded-lg mt-2 border border-emerald-100">
+                          <div className="flex justify-between text-sm text-zinc-600 mb-1">
+                            <span>Valor a pagar pelo cliente:</span>
+                            <span className="font-bold text-zinc-900">
+                              {formatCurrency(Math.max(0, Number(inputValue) - Number(redeemValue)))}
+                            </span>
+                          </div>
+                          <div className="flex justify-between text-sm text-zinc-600">
+                            <span>Novo cashback gerado ({cashbackPercent}%):</span>
+                            <span className="font-bold text-emerald-600">
+                              {formatCurrency(Math.max(0, Number(inputValue) - Number(redeemValue)) * (cashbackPercent/100))}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="flex gap-2 pt-2">
-                    <Button type="button" variant="ghost" className="flex-1 py-6" onClick={() => {setActionType('none'); setInputValue("")}}>Voltar</Button>
+                    <Button type="button" variant="ghost" className="flex-1 py-6" onClick={() => {setActionType('none'); setInputValue(""); setRedeemValue("");}}>Voltar</Button>
                     <Button type="submit" className="flex-[2] py-6 text-lg bg-zinc-900 text-white" disabled={isLoading}>Confirmar</Button>
                   </div>
                 </form>
@@ -299,10 +435,33 @@ export default function Pdv() {
             <CardContent className="pt-10 pb-8 text-center space-y-6">
               <CheckCircle2 size={60} className="text-emerald-500 mx-auto" />
               <h2 className="text-3xl font-black text-zinc-900">Sucesso!</h2>
-              <div className="bg-zinc-50 rounded-lg p-4 flex justify-between items-center border border-zinc-100">
-                <span className="text-zinc-500">Valor da Operação:</span>
-                <span className="text-xl font-bold">{formatCurrency(lastTransaction?.value || 0)}</span>
-              </div>
+              
+              {/* TELA DE SUCESSO HÍBRIDA */}
+              {lastTransaction?.type === 'hybrid' && lastTransaction.hybridDetails ? (
+                <div className="bg-zinc-50 rounded-lg p-4 space-y-2 border border-zinc-100 text-left">
+                  <div className="flex justify-between text-sm text-zinc-600">
+                    <span>Cashback utilizado:</span>
+                    <span className="text-amber-600 font-bold">- {formatCurrency(lastTransaction.hybridDetails.used)}</span>
+                  </div>
+                  <div className="flex justify-between text-sm text-zinc-600">
+                    <span>Valor pago na loja:</span>
+                    <span className="text-zinc-900 font-bold">{formatCurrency(lastTransaction.hybridDetails.finalPaid)}</span>
+                  </div>
+                  <div className="flex justify-between text-sm border-t border-zinc-200 pt-2 mt-2">
+                    <span className="text-zinc-600">Novo Cashback Ganho:</span>
+                    <span className="text-emerald-600 font-black">+ {formatCurrency(lastTransaction.hybridDetails.earned)}</span>
+                  </div>
+                </div>
+              ) : (
+                /* TELA DE SUCESSO TRADICIONAL */
+                <div className="bg-zinc-50 rounded-lg p-4 flex justify-between items-center border border-zinc-100">
+                  <span className="text-zinc-500">Valor da Operação:</span>
+                  <span className={`text-xl font-bold ${lastTransaction?.type === 'earn' ? 'text-emerald-600' : 'text-amber-600'}`}>
+                    {lastTransaction?.type === 'earn' ? '+' : '-'} {formatCurrency(lastTransaction?.value || 0)}
+                  </span>
+                </div>
+              )}
+
               <Button className="w-full bg-[#25D366] hover:bg-[#128C7E] text-white py-7 text-lg shadow-lg" onClick={handleSendWhatsApp}>
                 <Share2 className="mr-2" /> Enviar Mensagem (WhatsApp)
               </Button>

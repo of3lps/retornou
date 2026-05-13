@@ -4,13 +4,18 @@ import { supabase } from "../lib/supabase"
 import { Input } from "../components/ui/input"
 import { Button } from "../components/ui/button"
 import { Card, CardContent } from "../components/ui/card"
-import { ArrowLeft, Search, User, Phone, CreditCard, Calendar as CalendarIcon, Cake, Wallet, Clock } from "lucide-react"
+import { ArrowLeft, Search, User, Phone, CreditCard, Calendar as CalendarIcon, Cake, Wallet, Clock, Pencil, X } from "lucide-react"
 
 export default function Customers() {
   const navigate = useNavigate()
   const [customers, setCustomers] = useState<any[]>([])
   const [search, setSearch] = useState("")
   const [loading, setLoading] = useState(true)
+
+  // Estados para o Modal de Edição
+  const [editingCustomer, setEditingCustomer] = useState<any>(null)
+  const [editFormData, setEditFormData] = useState({ name: '', phone: '', cpf: '', birth_date: '' })
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     fetchCustomers()
@@ -83,6 +88,42 @@ export default function Customers() {
     
     setCustomers(enrichedCustomers)
     setLoading(false)
+  }
+
+  // Funções do Modal de Edição
+  const openEditModal = (customer: any) => {
+    setEditingCustomer(customer)
+    setEditFormData({
+      name: customer.name || '',
+      phone: customer.phone || '',
+      cpf: customer.cpf || '',
+      birth_date: customer.birth_date || ''
+    })
+  }
+
+  const handleSaveEdit = async () => {
+    if (!editingCustomer) return
+    setSaving(true)
+
+    const { error } = await supabase
+      .from('customers')
+      .update({
+        name: editFormData.name,
+        phone: editFormData.phone,
+        cpf: editFormData.cpf,
+        birth_date: editFormData.birth_date
+      })
+      .eq('id', editingCustomer.id)
+
+    setSaving(false)
+
+    if (error) {
+      alert("Erro ao atualizar cliente. Verifique se o CPF ou Telefone já existem.")
+      console.error(error)
+    } else {
+      setEditingCustomer(null)
+      fetchCustomers() // Recarrega a lista para mostrar os dados novos
+    }
   }
 
   const filteredCustomers = customers.filter(c => 
@@ -163,7 +204,7 @@ export default function Customers() {
                       </div>
                     </div>
 
-                    {/* DADOS DE CASHBACK E BOTÃO */}
+                    {/* DADOS DE CASHBACK E BOTÕES */}
                     <div className="flex items-center justify-between sm:justify-end gap-6 sm:w-auto w-full border-t sm:border-0 pt-4 sm:pt-0 border-zinc-100">
                       
                       {/* BLOCO DE SALDO E VALIDADE */}
@@ -185,9 +226,25 @@ export default function Customers() {
                         )}
                       </div>
 
-                      <Button className="bg-zinc-900 text-white hover:bg-zinc-800" onClick={() => navigate(`/pdv`)}>
-                        Atender
-                      </Button>
+                      <div className="flex items-center gap-2">
+                        {/* BOTAO DE EDITAR */}
+                        <Button 
+                          variant="outline" 
+                          className="h-10 w-10 p-0 text-zinc-500 hover:text-zinc-900" 
+                          onClick={() => openEditModal(customer)}
+                          title="Editar Cliente"
+                        >
+                          <Pencil size={18} />
+                        </Button>
+
+                        {/* BOTAO ATENDER COM URL PARAMETER */}
+                        <Button 
+                          className="bg-zinc-900 text-white hover:bg-zinc-800" 
+                          onClick={() => navigate(`/pdv?customerId=${customer.id}`)}
+                        >
+                          Atender
+                        </Button>
+                      </div>
                     </div>
 
                   </div>
@@ -197,6 +254,77 @@ export default function Customers() {
           </CardContent>
         </Card>
       </div>
+
+      {/* MODAL DE EDIÇÃO */}
+      {editingCustomer && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <Card className="w-full max-w-md bg-white shadow-xl animate-in fade-in zoom-in-95 duration-200">
+            <header className="flex items-center justify-between p-5 border-b border-zinc-100">
+              <h2 className="text-lg font-bold text-zinc-900">Editar Cliente</h2>
+              <button onClick={() => setEditingCustomer(null)} className="text-zinc-400 hover:text-zinc-700 transition-colors">
+                <X size={20} />
+              </button>
+            </header>
+            
+            <CardContent className="p-5 space-y-4">
+              <div className="space-y-1">
+                <label className="text-sm font-medium text-zinc-700">Nome Completo</label>
+                <Input 
+                  value={editFormData.name} 
+                  onChange={e => setEditFormData({...editFormData, name: e.target.value})}
+                  placeholder="Nome do cliente"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label className="text-sm font-medium text-zinc-700">Telefone / WhatsApp</label>
+                  <Input 
+                    value={editFormData.phone} 
+                    onChange={e => setEditFormData({...editFormData, phone: e.target.value})}
+                    placeholder="5511999999999"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-sm font-medium text-zinc-700">CPF</label>
+                  <Input 
+                    value={editFormData.cpf} 
+                    onChange={e => setEditFormData({...editFormData, cpf: e.target.value})}
+                    placeholder="000.000.000-00"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-sm font-medium text-zinc-700">Data de Nascimento</label>
+                <Input 
+                  type="date"
+                  value={editFormData.birth_date} 
+                  onChange={e => setEditFormData({...editFormData, birth_date: e.target.value})}
+                />
+              </div>
+
+              <div className="pt-4 flex gap-3">
+                <Button 
+                  variant="outline" 
+                  className="w-full" 
+                  onClick={() => setEditingCustomer(null)}
+                  disabled={saving}
+                >
+                  Cancelar
+                </Button>
+                <Button 
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white" 
+                  onClick={handleSaveEdit}
+                  disabled={saving}
+                >
+                  {saving ? 'Salvando...' : 'Salvar Alterações'}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
     </div>
   )
 }
