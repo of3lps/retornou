@@ -307,14 +307,14 @@ export default function Customers() {
               <div className="pt-4 flex gap-3">
                 <Button 
                   variant="outline" 
-                  className="w-full" 
+                  className="flex-1" 
                   onClick={() => setEditingCustomer(null)}
                   disabled={saving}
                 >
                   Cancelar
                 </Button>
                 <Button 
-                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white" 
+                  className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white" 
                   onClick={handleSaveEdit}
                   disabled={saving}
                 >
