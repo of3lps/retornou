@@ -26,46 +26,30 @@ export default function Register() {
         email, 
         password 
       })
-      if (authError) throw authError
-      if (!authData.user) throw new Error("Erro ao criar usuário.")
+      // Se a conta já existe, um cadastro anterior pode ter parado no meio: segue para o login
+      if (authError && authError.code !== "user_already_exists") throw authError
 
-      // 2. Cria a Loja 
-      const { data: storeData, error: storeError } = await supabase
-        .from('stores')
-        .insert({ name: storeName })
-        .select()
-        .single()
+      if (!authData.session) {
+        const { error: signInError } = await supabase.auth.signInWithPassword({ email, password })
+        if (signInError) {
+          throw new Error(
+            signInError.code === "email_not_confirmed"
+              ? "Confirme seu e-mail e depois envie este formulário novamente para concluir."
+              : "Este e-mail já tem uma conta. Confira a senha ou faça login."
+          )
+        }
+      }
+
+      // 2. Cria loja, perfil e regra padrão de uma só vez no banco (tudo ou nada)
+      const { error: storeError } = await supabase.rpc("create_store", { p_store_name: storeName })
       if (storeError) throw storeError
-
-      // 3. Vincula o Usuário à Loja (AGORA COM 'ADMIN' MAIÚSCULO)
-      const { error: userError } = await supabase
-        .from('users')
-        .insert({ 
-          id: authData.user.id, 
-          store_id: storeData.id,
-          name: "Administrador",
-          role: "ADMIN" 
-        })
-      if (userError) throw userError
-
-      // 4. Cria a Regra Padrão
-      const defaultMessage = "Olá {cliente}! Sua compra na {loja} gerou {valor} de cashback! 🤑\n\nSeu saldo total agora é de {saldo}.\n\nAproveite na sua próxima visita! 🏠"
-      const { error: ruleError } = await supabase
-        .from('cashback_rules')
-        .insert({
-          store_id: storeData.id,
-          percentage: 10,
-          expiration_days: 30,
-          receipt_message: defaultMessage
-        })
-      if (ruleError) throw ruleError
 
       // Sucesso total
       navigate("/dashboard")
 
-    } catch (error: any) {
+    } catch (error) {
       console.error("Erro no registro:", error)
-      setErrorMsg(error.message || "Ocorreu um erro ao criar a conta. Tente novamente.")
+      setErrorMsg((error as { message?: string }).message || "Ocorreu um erro ao criar a conta. Tente novamente.")
     } finally {
       setIsLoading(false)
     }
