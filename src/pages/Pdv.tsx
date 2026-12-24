@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { supabase } from "../lib/supabase"
 import { Button } from "../components/ui/button"
@@ -21,7 +21,6 @@ export default function Pdv() {
   const [storeName, setStoreName] = useState("Carregando loja...")
   const [cashbackPercent, setCashbackPercent] = useState<number>(10)
   const [customMessage, setCustomMessage] = useState("") 
-  const [userId, setUserId] = useState<string>("")
   const [isLoading, setIsLoading] = useState(false)
   
   const [step, setStep] = useState<'search' | 'register' | 'action' | 'success'>('search')
@@ -48,11 +47,23 @@ export default function Pdv() {
     hybridDetails?: { used: number, earned: number, finalPaid: number }
   } | null>(null)
 
+  // Mantém o mesmo identificador ao reenviar a mesma operação, para o banco não lançar em dobro
+  const pendingRequest = useRef<{ key: string, id: string } | null>(null)
+
+  const loadCustomerBalance = async (custId: string) => {
+    const { data, error } = await supabase.rpc('get_customer_balance', { p_customer_id: custId })
+    if (error) {
+      alert("Não foi possível consultar o saldo. Tente novamente.")
+      return false
+    }
+    setBalance(Number(data))
+    return true
+  }
+
   useEffect(() => {
     async function loadStoreData() {
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) { navigate("/login"); return }
-      setUserId(user.id)
       
       const { data: userData } = await supabase
         .from('users')
@@ -93,14 +104,7 @@ export default function Pdv() {
             setPhone(customer.phone || "")
             setBirthDate(customer.birth_date || "")
             
-            const { data: ledgerData } = await supabase
-              .from('ledger')
-              .select('amount')
-              .eq('customer_id', customer.id)
-            
-            const total = ledgerData ? ledgerData.reduce((acc, curr) => acc + Number(curr.amount), 0) : 0
-            setBalance(total)
-            setStep('action')
+            if (await loadCustomerBalance(customer.id)) setStep('action')
             navigate('/pdv', { replace: true })
           }
           setIsLoading(false)
@@ -127,21 +131,19 @@ export default function Pdv() {
     setPhone(v)
   }
 
-  const loadCustomerBalance = async (custId: string) => {
-    const { data: ledgerData } = await supabase.from('ledger').select('amount').eq('customer_id', custId)
-    const total = ledgerData ? ledgerData.reduce((acc, curr) => acc + Number(curr.amount), 0) : 0
-    setBalance(total)
-  }
-
   const handleSearchCpf = async (e: React.FormEvent) => {
     e.preventDefault()
     if (cpf.length < 14) return
     setIsLoading(true)
-    const { data: customer } = await supabase.from('customers').select('*').eq('store_id', storeId).eq('cpf', cpf).maybeSingle()
+    const { data: customer, error } = await supabase.from('customers').select('*').eq('store_id', storeId).eq('cpf', cpf).maybeSingle()
+    if (error) {
+      alert("Não foi possível buscar o cliente. Tente novamente.")
+      setIsLoading(false)
+      return
+    }
     if (customer) {
       setCustomerId(customer.id); setName(customer.name); setPhone(customer.phone || ""); setBirthDate(customer.birth_date || "")
-      await loadCustomerBalance(customer.id)
-      setStep('action')
+      if (await loadCustomerBalance(customer.id)) setStep('action')
     } else { setStep('register') }
     setIsLoading(false)
   }
@@ -166,85 +168,47 @@ export default function Pdv() {
 
   const handleTransaction = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (actionType === 'none') return
     const amountNum = Number(inputValue)
-    if (amountNum <= 0) return
+    if (!(amountNum > 0)) return
+
+    const purchase = actionType === 'redeem' ? 0 : amountNum
+    const redeem = actionType === 'redeem' ? amountNum : actionType === 'hybrid' ? Number(redeemValue) : 0
+
+    const key = [customerId, purchase, redeem].join('|')
+    if (pendingRequest.current?.key !== key) {
+      pendingRequest.current = { key, id: crypto.randomUUID() }
+    }
+
     setIsLoading(true)
+    // Cálculo, validação de saldo e gravação acontecem juntos no banco
+    const { data, error } = await supabase.rpc('register_transaction', {
+      p_customer_id: customerId,
+      p_request_id: pendingRequest.current.id,
+      p_purchase: purchase,
+      p_redeem: redeem
+    })
+    setIsLoading(false)
 
-    // --- LÓGICA HÍBRIDA (COMPRA COM CASHBACK) ---
-    if (actionType === 'hybrid') {
-      const usedCashback = Number(redeemValue)
-      
-      if (usedCashback < 0 || usedCashback > balance) {
-        alert("Valor de cashback inválido ou insuficiente.")
-        setIsLoading(false)
-        return
-      }
-      if (usedCashback > amountNum) {
-        alert("O cashback utilizado não pode ser maior que o valor da compra.")
-        setIsLoading(false)
-        return
-      }
-
-      const finalPaid = amountNum - usedCashback
-      const earnedCashback = finalPaid * (cashbackPercent / 100)
-
-      // 1. Inserir a Retirada (Resgate)
-      if (usedCashback > 0) {
-        await supabase.from('ledger').insert({
-          store_id: storeId, customer_id: customerId, user_id: userId,
-          amount: -usedCashback, transaction_type: 'REDEEMED'
-        })
-      }
-
-      // 2. Inserir o Ganho sobre o valor restante
-      if (finalPaid > 0) {
-        await supabase.from('ledger').insert({
-          store_id: storeId, customer_id: customerId, user_id: userId,
-          amount: earnedCashback, transaction_type: 'EARNED', purchase_amount: finalPaid
-        })
-      }
-
-      const newTotal = balance - usedCashback + earnedCashback
-      setLastTransaction({ 
-        type: 'hybrid', 
-        value: earnedCashback, 
-        total: newTotal,
-        hybridDetails: { used: usedCashback, finalPaid: finalPaid, earned: earnedCashback }
-      })
-      setBalance(newTotal)
-      setStep('success')
-      setIsLoading(false)
+    if (error) {
+      // P0001: regra de negócio, com mensagem pronta para o caixa
+      alert(error.code === 'P0001'
+        ? error.message
+        : "Não foi possível confirmar a operação. Verifique a conexão e toque em Confirmar novamente: ela não será lançada em dobro.")
       return
     }
 
-    // --- LÓGICA TRADICIONAL (SÓ COMPRA OU SÓ RESGATE) ---
-    let success = false
-    let finalValue = 0
-
-    if (actionType === 'earn') {
-      finalValue = amountNum * (cashbackPercent / 100)
-      const { error } = await supabase.from('ledger').insert({
-        store_id: storeId, customer_id: customerId, user_id: userId,
-        amount: finalValue, transaction_type: 'EARNED', purchase_amount: amountNum
-      })
-      if (!error) success = true
-    } else if (actionType === 'redeem') {
-      if (amountNum > balance) { alert("Saldo insuficiente."); setIsLoading(false); return }
-      finalValue = amountNum
-      const { error } = await supabase.from('ledger').insert({
-        store_id: storeId, customer_id: customerId, user_id: userId,
-        amount: -finalValue, transaction_type: 'REDEEMED'
-      })
-      if (!error) success = true
-    }
-
-    if (success) {
-      const newTotal = actionType === 'earn' ? balance + finalValue : balance - finalValue
-      setLastTransaction({ type: actionType as 'earn' | 'redeem', value: finalValue, total: newTotal })
-      setBalance(newTotal)
-      setStep('success')
-    }
-    setIsLoading(false)
+    pendingRequest.current = null
+    const result = { used: Number(data.redeemed), earned: Number(data.earned), finalPaid: Number(data.paid) }
+    const total = Number(data.balance)
+    setLastTransaction({
+      type: actionType,
+      value: actionType === 'redeem' ? result.used : result.earned,
+      total,
+      hybridDetails: actionType === 'hybrid' ? result : undefined
+    })
+    setBalance(total)
+    setStep('success')
   }
 
   const handleSendWhatsApp = () => {
@@ -269,7 +233,7 @@ export default function Pdv() {
   }
 
   const handleReset = () => {
-    setStep('search'); setActionType('none'); setCpf(""); setName(""); setPhone(""); setBirthDate(""); setInputValue(""); setRedeemValue(""); setLastTransaction(null)
+    setStep('search'); setActionType('none'); setCpf(""); setName(""); setPhone(""); setBirthDate(""); setInputValue(""); setRedeemValue(""); setLastTransaction(null); pendingRequest.current = null
   }
 
   const handleLogout = async () => {

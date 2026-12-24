@@ -26,67 +26,13 @@ export default function Customers() {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return
 
-    const { data: userData } = await supabase.from('users').select('store_id').eq('id', user.id).single()
-    const storeId = userData?.store_id
-    
-    // 1. Busca os clientes
-    const { data: customersData } = await supabase
-      .from('customers')
-      .select('*')
-      .eq('store_id', storeId)
-      .order('name')
-
-    // 2. Busca o histórico de caixa (ledger) para calcular o saldo de todos
-    const { data: ledgerData } = await supabase
-      .from('ledger')
-      .select('customer_id, amount, created_at, transaction_type')
-      .eq('store_id', storeId)
-
-    // 3. Busca a regra da loja para saber os dias de validade
-    const { data: ruleData } = await supabase
-      .from('cashback_rules')
-      .select('expiration_days')
-      .eq('store_id', storeId)
-      .single()
-
-    const expirationDays = ruleData?.expiration_days || 30
-
-    // 4. Junta tudo e calcula o saldo e a validade para cada cliente
-    const enrichedCustomers = (customersData || []).map(customer => {
-      const customerLedger = ledgerData?.filter(l => l.customer_id === customer.id) || []
-      
-      // Calcula o saldo somando as transações
-      const balance = customerLedger.reduce((acc, curr) => acc + Number(curr.amount), 0)
-
-      // Calcula a validade baseada na última vez que ele ganhou cashback
-      const earnedTransactions = customerLedger.filter(l => l.transaction_type === 'EARNED')
-      let expirationDate = null
-      let isExpired = false
-
-      if (earnedTransactions.length > 0 && balance > 0) {
-        // Pega a transação mais recente
-        const latestEarned = earnedTransactions.reduce((latest, current) => {
-          return new Date(current.created_at) > new Date(latest.created_at) ? current : latest
-        })
-
-        // Adiciona os dias de validade à data da última transação
-        const lastDate = new Date(latestEarned.created_at)
-        lastDate.setDate(lastDate.getDate() + expirationDays)
-        expirationDate = lastDate
-
-        // Verifica se hoje já passou da data de expiração
-        isExpired = new Date() > expirationDate
-      }
-
-      return {
-        ...customer,
-        balance: balance > 0 ? balance : 0, // Evita exibir saldos negativos se houver inconsistência
-        expirationDate,
-        isExpired
-      }
-    })
-    
-    setCustomers(enrichedCustomers)
+    // Saldo e validade já vêm calculados pelo banco
+    const { data, error } = await supabase.rpc('list_customers')
+    if (error) {
+      alert("Não foi possível carregar os clientes. Tente novamente.")
+    } else {
+      setCustomers(data)
+    }
     setLoading(false)
   }
 
@@ -217,11 +163,11 @@ export default function Customers() {
                           {formatCurrency(customer.balance)}
                         </p>
                         
-                        {/* AVISO DE VALIDADE (Só aparece se tiver saldo) */}
-                        {customer.balance > 0 && customer.expirationDate && (
-                          <p className={`text-[11px] flex items-center sm:justify-end gap-1 mt-0.5 font-medium ${customer.isExpired ? 'text-red-500' : 'text-amber-600'}`}>
+                        {/* PRÓXIMO VENCIMENTO */}
+                        {customer.next_expires_at && (
+                          <p className="text-[11px] flex items-center sm:justify-end gap-1 mt-0.5 font-medium text-amber-600">
                             <Clock size={10} /> 
-                            {customer.isExpired ? 'Saldo Expirado' : `Vence: ${formatExpirationDate(customer.expirationDate)}`}
+                            {formatCurrency(customer.next_expiring_amount)} vence em {formatExpirationDate(new Date(customer.next_expires_at))}
                           </p>
                         )}
                       </div>

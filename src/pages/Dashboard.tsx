@@ -45,43 +45,20 @@ export default function Dashboard() {
 
       if (!userData || !userData.store_id) return
       
-      const storeId = userData.store_id
       const storeInfo = Array.isArray(userData.stores) ? userData.stores[0] : userData.stores
       setStoreName(storeInfo.name)
 
-      // 2. Contar Total de Clientes na loja
-      const { count } = await supabase
-        .from('customers')
-        .select('*', { count: 'exact', head: true })
-        .eq('store_id', storeId)
-      setTotalCustomers(count || 0)
-
-      // 3. Buscar histórico financeiro (Ledger)
-      const { data: ledger } = await supabase
-        .from('ledger')
-        .select('amount, transaction_type, created_at, customers(name)')
-        .eq('store_id', storeId)
-        .order('created_at', { ascending: false })
-
-      if (ledger) {
-        let generated = 0
-        let redeemed = 0
-        let pending = 0
-
-        ledger.forEach(tx => {
-          const val = Number(tx.amount)
-          pending += val // O saldo total pendente é a soma de tudo (ganhos positivos + resgates negativos)
-          if (tx.transaction_type === 'EARNED') generated += val
-          if (tx.transaction_type === 'REDEEMED') redeemed += Math.abs(val)
-        })
-
-        setCashbackGenerated(generated)
-        setCashbackRedeemed(redeemed)
-        setPendingBalance(pending)
-        
-        // Exibir apenas as 5 mais recentes na tabela
-        setRecentTx(ledger.slice(0, 5))
+      // 2. Totais e últimas movimentações, somados no banco
+      const { data: summary, error } = await supabase.rpc('get_dashboard')
+      if (error) {
+        alert("Não foi possível carregar o painel. Tente novamente.")
+        return
       }
+      setTotalCustomers(summary.customers)
+      setCashbackGenerated(Number(summary.generated))
+      setCashbackRedeemed(Number(summary.redeemed))
+      setPendingBalance(Number(summary.pending))
+      setRecentTx(summary.recent)
       setIsLoading(false)
     }
 
@@ -212,7 +189,7 @@ export default function Dashboard() {
                   <tbody className="divide-y divide-zinc-100 bg-white">
                     {recentTx.map((tx, i) => {
                       const isEarned = tx.transaction_type === 'EARNED'
-                      const customerName = tx.customers?.name || "Cliente"
+                      const customerName = tx.customer_name
                       
                       return (
                         <tr key={i} className="hover:bg-zinc-50 transition-colors">
@@ -220,7 +197,7 @@ export default function Dashboard() {
                           <td className="px-6 py-4 text-zinc-500">{new Date(tx.created_at).toLocaleDateString('pt-BR')}</td>
                           <td className="px-6 py-4">
                             <span className={`px-2 py-1 rounded-full text-[10px] font-bold ${isEarned ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
-                              {isEarned ? 'GANHO' : 'RESGATE'}
+                              {isEarned ? 'GANHO' : tx.transaction_type === 'EXPIRED' ? 'EXPIRADO' : 'RESGATE'}
                             </span>
                           </td>
                           <td className={`px-6 py-4 text-right font-bold ${isEarned ? 'text-emerald-600' : 'text-amber-600'}`}>

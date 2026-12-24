@@ -47,6 +47,8 @@ export default function Settings() {
         receipt_message: message
       })
       .eq('id', ruleId)
+      .select('id')
+      .single()
 
     setLoading(false)
     if (!error) {
@@ -79,7 +81,7 @@ export default function Settings() {
                 <div className="space-y-2">
                   <Label htmlFor="percent">Percentagem de Ganho (%)</Label>
                   <Input 
-                    id="percent" type="number" step="0.1" 
+                    id="percent" type="number" step="0.1" min="0" max="100" required
                     value={percent} onChange={(e) => setPercent(e.target.value)}
                     className="text-xl font-bold h-12"
                   />
@@ -87,12 +89,13 @@ export default function Settings() {
                 <div className="space-y-2">
                   <Label htmlFor="expiration" className="flex items-center gap-1"><Clock size={14}/> Validade (Dias)</Label>
                   <Input 
-                    id="expiration" type="number" 
+                    id="expiration" type="number" min="1" max="3650" step="1" required
                     value={expiration} onChange={(e) => setExpiration(e.target.value)}
                     className="text-xl font-bold h-12"
                   />
                 </div>
               </div>
+              <p className="text-sm text-zinc-500">Mudanças valem para as próximas compras. O cashback já ganho mantém o vencimento original.</p>
             </CardContent>
           </Card>
 
@@ -125,6 +128,9 @@ export default function Settings() {
                 {saved ? "Configurações Guardadas!" : "Guardar Alterações"}
               </span>
             )}
+          </Button>
+          <Button type="button" variant="ghost" className="w-full text-zinc-500" onClick={() => navigate('/reset-password')}>
+            Alterar minha senha
           </Button>
         </form>
       </div>
