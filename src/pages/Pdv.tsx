@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { supabase } from "../lib/supabase"
+import { formatCpf, formatPhone, phoneDigits } from "../lib/format"
 import { Button } from "../components/ui/button"
 import { Input } from "../components/ui/input"
 import { Label } from "../components/ui/label"
@@ -120,15 +121,11 @@ export default function Pdv() {
   }
 
   const handleCpfChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    let v = e.target.value.replace(/\D/g, "")
-    v = v.replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d{1,2})$/, "$1-$2")
-    setCpf(v)
+    setCpf(formatCpf(e.target.value))
   }
 
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    let v = e.target.value.replace(/\D/g, "")
-    v = v.replace(/^(\d{2})(\d)/g, "($1) $2").replace(/(\d{5})(\d)/, "$1-$2")
-    setPhone(v)
+    setPhone(formatPhone(e.target.value))
   }
 
   const handleSearchCpf = async (e: React.FormEvent) => {
@@ -213,14 +210,16 @@ export default function Pdv() {
 
   const handleSendWhatsApp = () => {
     if (!lastTransaction) return
-    const cleanPhone = phone.replace(/\D/g, "")
-    
-    let msg = customMessage || "Olá {cliente}! Você ganhou {valor} de cashback na {loja}. Seu saldo é {saldo}."
+    const cleanPhone = phoneDigits(phone)
+    const { type, value, hybridDetails } = lastTransaction
 
-    // Se for híbrido, informamos o valor novo ganho, para não confundir o cliente
-    const valorMsg = lastTransaction.type === 'hybrid' && lastTransaction.hybridDetails 
-      ? lastTransaction.hybridDetails.earned 
-      : lastTransaction.value
+    // A mensagem da loja fala de cashback ganho. Se o cliente só usou saldo, o texto é outro
+    const onlyRedeemed = type === 'redeem' || (type === 'hybrid' && value === 0)
+    const valorMsg = onlyRedeemed && hybridDetails ? hybridDetails.used : value
+
+    let msg = onlyRedeemed
+      ? "Olá {cliente}! Você usou {valor} do seu cashback na {loja}. Seu saldo agora é de {saldo}."
+      : customMessage || "Olá {cliente}! Você ganhou {valor} de cashback na {loja}. Seu saldo é {saldo}."
 
     msg = msg
       .replace(/\\n/g, '\n') 

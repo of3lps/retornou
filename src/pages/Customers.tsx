@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { supabase } from "../lib/supabase"
+import { formatCpf, formatPhone } from "../lib/format"
 import { Input } from "../components/ui/input"
 import { Button } from "../components/ui/button"
 import { Card, CardContent } from "../components/ui/card"
@@ -41,30 +42,38 @@ export default function Customers() {
     setEditingCustomer(customer)
     setEditFormData({
       name: customer.name || '',
-      phone: customer.phone || '',
-      cpf: customer.cpf || '',
+      phone: formatPhone(customer.phone || ''),
+      cpf: formatCpf(customer.cpf || ''),
       birth_date: customer.birth_date || ''
     })
   }
 
   const handleSaveEdit = async () => {
     if (!editingCustomer) return
+    const name = editFormData.name.trim()
+    const phoneLength = editFormData.phone.replace(/\D/g, "").length
+    if (!name) { alert("Informe o nome do cliente."); return }
+    if (editFormData.cpf.length !== 14) { alert("Informe o CPF completo, com 11 números."); return }
+    if (phoneLength > 0 && phoneLength < 10) { alert("Informe o telefone completo, com DDD."); return }
     setSaving(true)
 
     const { error } = await supabase
       .from('customers')
       .update({
-        name: editFormData.name,
+        name,
         phone: editFormData.phone,
         cpf: editFormData.cpf,
-        birth_date: editFormData.birth_date
+        birth_date: editFormData.birth_date || null
       })
       .eq('id', editingCustomer.id)
 
     setSaving(false)
 
     if (error) {
-      alert("Erro ao atualizar cliente. Verifique se o CPF ou Telefone já existem.")
+      // 23505: a loja já tem outro cliente com este CPF
+      alert(error.code === '23505'
+        ? "Já existe outro cliente com este CPF."
+        : "Não foi possível salvar as alterações. Tente novamente.")
       console.error(error)
     } else {
       setEditingCustomer(null)
@@ -227,15 +236,15 @@ export default function Customers() {
                   <label className="text-sm font-medium text-zinc-700">Telefone / WhatsApp</label>
                   <Input 
                     value={editFormData.phone} 
-                    onChange={e => setEditFormData({...editFormData, phone: e.target.value})}
-                    placeholder="5511999999999"
+                    onChange={e => setEditFormData({...editFormData, phone: formatPhone(e.target.value)})}
+                    placeholder="(00) 00000-0000"
                   />
                 </div>
                 <div className="space-y-1">
                   <label className="text-sm font-medium text-zinc-700">CPF</label>
                   <Input 
                     value={editFormData.cpf} 
-                    onChange={e => setEditFormData({...editFormData, cpf: e.target.value})}
+                    onChange={e => setEditFormData({...editFormData, cpf: formatCpf(e.target.value)})}
                     placeholder="000.000.000-00"
                   />
                 </div>
